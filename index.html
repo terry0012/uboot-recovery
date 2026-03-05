@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>U-Boot Recovery Tool</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Segoe UI',Arial,sans-serif;background:#f0f2f5;color:#333;min-height:100vh;display:flex}
+#sidebar{width:220px;background:#1a2744;color:#fff;min-height:100vh;flex-shrink:0}
+#sidebar h1{font-size:15px;padding:20px 16px 16px;border-bottom:1px solid #2d3f6b;color:#7eb3ff;letter-spacing:1px}
+.nav-item{padding:13px 20px;cursor:pointer;font-size:14px;border-left:3px solid transparent;transition:background .2s}
+.nav-item:hover{background:#243460}
+.nav-item.active{background:#243460;border-left-color:#4a9eff;color:#7eb3ff}
+.nav-step{display:inline-block;width:20px;height:20px;border-radius:50%;background:#2d3f6b;text-align:center;line-height:20px;font-size:11px;margin-right:8px}
+.nav-item.active .nav-step,.nav-item.done .nav-step{background:#4a9eff;color:#fff}
+#main{flex:1;padding:24px;overflow-y:auto}
+.panel{display:none}.panel.active{display:block}
+.card{background:#fff;border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,.1);padding:20px;margin-bottom:20px}
+.card h2{font-size:15px;margin-bottom:16px;color:#1a2744;border-bottom:1px solid #eee;padding-bottom:10px}
+.btn{display:inline-block;padding:7px 18px;border:none;border-radius:4px;cursor:pointer;font-size:13px;transition:background .2s}
+.btn-primary{background:#4a9eff;color:#fff}.btn-primary:hover{background:#2d85f0}
+.btn-secondary{background:#6c757d;color:#fff}.btn-secondary:hover{background:#5a6268}
+.btn-success{background:#28a745;color:#fff}.btn-success:hover{background:#218838}
+.btn-sm{padding:4px 12px;font-size:12px}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{background:#f8f9fa;padding:8px 12px;text-align:left;border-bottom:2px solid #dee2e6;color:#555}
+td{padding:8px 12px;border-bottom:1px solid #f0f0f0}
+tr:hover td{background:#f8f9fa}
+tr.selected td{background:#e8f4ff}
+.tag{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600}
+.tag-tcp{background:#d4edff;color:#0066cc}
+.tag-usb{background:#d4f5e9;color:#006633}
+.form-row{display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap}
+.form-row input{padding:6px 10px;border:1px solid #ccc;border-radius:4px;font-size:13px}
+.drop-zone{border:2px dashed #4a9eff;border-radius:6px;padding:40px;text-align:center;color:#888;cursor:pointer;transition:all .2s;margin-bottom:16px}
+.drop-zone:hover,.drop-zone.drag-over{background:#f0f7ff;border-color:#2d85f0}
+.drop-zone .icon{font-size:36px;margin-bottom:8px}
+.info-box{background:#f8f9fa;border-radius:4px;padding:12px;font-size:13px;margin-top:12px}
+.info-box table td:first-child{color:#666;width:100px}
+.progress-wrap{margin-bottom:12px}
+.progress-label{display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px}
+.progress-bg{background:#e9ecef;border-radius:4px;height:18px;overflow:hidden}
+.progress-fill{height:100%;border-radius:4px;transition:width .3s;background:#4a9eff;width:0%}
+.progress-fill.done{background:#28a745}
+.progress-fill.error{background:#dc3545}
+.log-box{background:#1e1e1e;color:#d4d4d4;font-family:monospace;font-size:12px;padding:12px;border-radius:4px;height:200px;overflow-y:auto;white-space:pre-wrap;margin-top:12px}
+.alert{padding:10px 14px;border-radius:4px;font-size:13px;margin-bottom:12px}
+.alert-info{background:#d4edff;color:#004085;border:1px solid #b8daff}
+.alert-success{background:#d4edda;color:#155724;border:1px solid #c3e6cb}
+.alert-danger{background:#f8d7da;color:#721c24;border:1px solid #f5c6cb}
+.spinner{display:inline-block;width:14px;height:14px;border:2px solid #ccc;border-top-color:#4a9eff;border-radius:50%;animation:spin .7s linear infinite;vertical-align:middle;margin-right:6px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.hidden{display:none}
+.mt{margin-top:12px}
+.flex-gap{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+</style>
+</head>
+<body>
+
+<div id="sidebar">
+  <h1>⚡ U-Boot Recovery</h1>
+  <div class="nav-item active" id="nav1" onclick="goStep(1)"><span class="nav-step" id="ns1">1</span>选择设备</div>
+  <div class="nav-item" id="nav2" onclick="goStep(2)"><span class="nav-step" id="ns2">2</span>选择恢复包</div>
+  <div class="nav-item" id="nav3" onclick="goStep(3)"><span class="nav-step" id="ns3">3</span>执行刷写</div>
+</div>
+
+<div id="main">
+
+  <!-- Step 1 -->
+  <div class="panel active" id="panel1">
+    <div class="card">
+      <h2>扫描设备</h2>
+      <div class="flex-gap" style="margin-bottom:16px">
+        <button class="btn btn-primary" id="btnScan" onclick="scanDevices()">🔍 扫描设备</button>
+        <span id="scanCount" style="font-size:13px;color:#666"></span>
+      </div>
+      <div id="scanError" class="alert alert-danger hidden"></div>
+      <table id="deviceTable" class="hidden">
+        <thead><tr><th>设备ID</th><th>类型</th><th>产品</th><th>序列号</th><th>操作</th></tr></thead>
+        <tbody id="deviceTbody"></tbody>
+      </table>
+      <div id="noDevice" style="color:#999;font-size:13px;padding:12px 0">暂无设备，点击扫描或手动添加</div>
+      <div class="form-row">
+        <strong style="font-size:13px">手动添加 TCP:</strong>
+        <input id="manualHost" placeholder="IP 地址" style="width:140px"/>
+        <input id="manualPort" placeholder="端口" value="5554" style="width:70px"/>
+        <button class="btn btn-secondary btn-sm" onclick="addManualTcp()">添加</button>
+      </div>
+    </div>
+    <div class="card hidden" id="deviceInfoCard">
+      <h2>已选设备信息</h2>
+      <div class="alert alert-info" id="selectedDeviceLabel"></div>
+      <table><tbody id="deviceVarsTbody"></tbody></table>
+      <div class="mt">
+        <button class="btn btn-primary" onclick="goStep(2)">下一步：选择恢复包 →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Step 2 -->
+  <div class="panel" id="panel2">
+    <div class="card">
+      <h2>选择恢复包</h2>
+      <div class="drop-zone" id="dropZone" onclick="document.getElementById('fileInput').click()">
+        <div class="icon">📦</div>
+        <div>拖拽 .zip 恢复包到此处，或点击选择文件</div>
+        <input id="fileInput" type="file" accept=".zip" style="display:none" onchange="onFileChange(event)"/>
+      </div>
+      <div id="uploadError" class="alert alert-danger hidden"></div>
+      <div id="uploadingMsg" class="alert alert-info hidden"><span class="spinner"></span>上传中...</div>
+      <div id="pkgInfo" class="info-box hidden">
+        <table><tbody id="pkgInfoTbody"></tbody></table>
+        <div id="pkgStepTags" style="margin-top:8px"></div>
+      </div>
+      <div class="flex-gap mt">
+        <button class="btn btn-secondary" id="btnGenTest" onclick="genTestPkg()">🛠 生成测试恢复包</button>
+        <button class="btn btn-primary hidden" id="btnToFlash" onclick="goStep(3)">下一步：执行刷写 →</button>
+        <button class="btn btn-secondary btn-sm" onclick="goStep(1)" style="margin-left:auto">← 返回</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Step 3 -->
+  <div class="panel" id="panel3">
+    <div class="card">
+      <h2>执行刷写</h2>
+      <div class="alert alert-info" id="flashSummary"></div>
+      <div id="flashStartArea">
+        <button class="btn btn-success" onclick="startFlash()">▶ 开始刷写</button>
+      </div>
+      <div id="flashProgress" class="hidden" style="margin-top:16px"></div>
+      <div id="flashDoneMsg" class="alert alert-success hidden" style="margin-top:12px">✅ 刷写完成！设备正在重启...</div>
+      <div id="flashErrorMsg" class="alert alert-danger hidden" style="margin-top:12px"></div>
+      <div class="log-box" id="logBox"></div>
+      <div class="flex-gap mt">
+        <button class="btn btn-secondary btn-sm" onclick="goStep(2)">← 返回</button>
+        <button class="btn btn-primary btn-sm hidden" id="btnReflash" onclick="resetFlash()">重新刷写</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ── State ──────────────────────────────────────────────
+var state = {
+  step: 1,
+  devices: [],
+  selectedDevice: null,
+  pkg: null,
+  pkgPath: '',
+  pollTimer: null
+};
+
+// ── Navigation ─────────────────────────────────────────
+function goStep(n) {
+  if (n === 2 && !state.selectedDevice) return;
+  if (n === 3 && !state.pkg) return;
+  state.step = n;
+  for (var i = 1; i <= 3; i++) {
+    document.getElementById('panel' + i).classList.toggle('active', i === n);
+    var nav = document.getElementById('nav' + i);
+    nav.classList.toggle('active', i === n);
+    nav.classList.toggle('done', i < n);
+  }
+  if (n === 3) updateFlashSummary();
+}
+
+// ── Step 1: Scan ───────────────────────────────────────
+function scanDevices() {
+  var btn = document.getElementById('btnScan');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>扫描中...';
+  hide('scanError'); hide('deviceTable'); hide('noDevice');
+  document.getElementById('scanCount').textContent = '';
+
+  fetch('/api/scan')
+    .then(function(r){ return r.json(); })
+    .then(function(d) {
+      state.devices = d.devices || [];
+      renderDeviceTable();
+    })
+    .catch(function(e) { showError('scanError', '扫描失败: ' + e.message); })
+    .finally(function() {
+      btn.disabled = false;
+      btn.innerHTML = '🔍 扫描设备';
+    });
+}
+
+function renderDeviceTable() {
+  var tbody = document.getElementById('deviceTbody');
+  tbody.innerHTML = '';
+  if (!state.devices.length) {
+    show('noDevice'); return;
+  }
+  hide('noDevice');
+  state.devices.forEach(function(d) {
+    var tr = document.createElement('tr');
+    if (state.selectedDevice && state.selectedDevice.id === d.id) tr.className = 'selected';
+    tr.innerHTML =
+      '<td>' + esc(d.id) + '</td>' +
+      '<td><span class="tag tag-' + d.type + '">' + d.type.toUpperCase() + '</span></td>' +
+      '<td>' + esc(d.product || '-') + '</td>' +
+      '<td>' + esc(d.serialno || d.serial || '-') + '</td>' +
+      '<td><button class="btn btn-primary btn-sm" onclick="selectDevice(\'' + esc(d.id) + '\')">选择</button></td>';
+    tbody.appendChild(tr);
+  });
+  show('deviceTable');
+  document.getElementById('scanCount').textContent = '找到 ' + state.devices.length + ' 个设备';
+}
+
+function selectDevice(id) {
+  var d = state.devices.find(function(x){ return x.id === id; });
+  if (!d) return;
+  state.selectedDevice = d;
+  renderDeviceTable();
+  document.getElementById('selectedDeviceLabel').textContent = '已选: ' + d.id;
+  show('deviceInfoCard');
+  document.getElementById('deviceVarsTbody').innerHTML = '<tr><td colspan="2"><span class="spinner"></span>加载中...</td></tr>';
+
+  fetch('/api/device-info', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({device_id: id})
+  })
+    .then(function(r){ return r.json(); })
+    .then(function(d) {
+      var tbody = document.getElementById('deviceVarsTbody');
+      tbody.innerHTML = '';
+      var vars = d.vars || {};
+      Object.keys(vars).forEach(function(k) {
+        var tr = document.createElement('tr');
+        tr.innerHTML = '<td style="color:#666;width:200px">' + esc(k) + '</td><td>' + esc(vars[k]) + '</td>';
+        tbody.appendChild(tr);
+      });
+      if (!Object.keys(vars).length) tbody.innerHTML = '<tr><td colspan="2" style="color:#999">无变量信息</td></tr>';
+    })
+    .catch(function(e) {
+      document.getElementById('deviceVarsTbody').innerHTML = '<tr><td colspan="2" style="color:#c00">获取失败: ' + esc(e.message) + '</td></tr>';
+    });
+}
+
+function addManualTcp() {
+  var host = document.getElementById('manualHost').value.trim();
+  var port = document.getElementById('manualPort').value.trim();
+  if (!host || !port) return;
+  var id = 'tcp:' + host + ':' + port;
+  if (!state.devices.find(function(x){ return x.id === id; }))
+    state.devices.push({id: id, type: 'tcp', product: '', serialno: ''});
+  document.getElementById('manualHost').value = '';
+  renderDeviceTable();
+}
+
+// ── Step 2: Package ────────────────────────────────────
+var dropZone = document.getElementById('dropZone');
+dropZone.addEventListener('dragover', function(e){ e.preventDefault(); dropZone.classList.add('drag-over'); });
+dropZone.addEventListener('dragleave', function(){ dropZone.classList.remove('drag-over'); });
+dropZone.addEventListener('drop', function(e){
+  e.preventDefault(); dropZone.classList.remove('drag-over');
+  var f = e.dataTransfer.files[0]; if (f) uploadZip(f);
+});
+
+function onFileChange(e) {
+  var f = e.target.files[0]; if (f) uploadZip(f);
+}
+
+function uploadZip(file) {
+  hide('uploadError'); hide('pkgInfo'); hide('btnToFlash');
+  show('uploadingMsg');
+  var fd = new FormData(); fd.append('file', file);
+  fetch('/api/upload-pkg', {method: 'POST', body: fd})
+    .then(function(r){ return r.json(); })
+    .then(function(d) {
+      if (!d.success) { showError('uploadError', d.error); return; }
+      setPkg(d);
+    })
+    .catch(function(e){ showError('uploadError', '上传失败: ' + e.message); })
+    .finally(function(){ hide('uploadingMsg'); });
+}
+
+function genTestPkg() {
+  var btn = document.getElementById('btnGenTest');
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>生成中...';
+  hide('uploadError'); hide('pkgInfo'); hide('btnToFlash');
+  fetch('/api/create-test-pkg', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})
+    .then(function(r){ return r.json(); })
+    .then(function(d) {
+      if (!d.success) { showError('uploadError', d.error); return; }
+      setPkg(d);
+    })
+    .catch(function(e){ showError('uploadError', '生成失败: ' + e.message); })
+    .finally(function(){ btn.disabled = false; btn.innerHTML = '🛠 生成测试恢复包'; });
+}
+
+function setPkg(d) {
+  state.pkg = d;
+  state.pkgPath = d.path;
+  var rows = [
+    ['设备', d.device], ['版本', d.version],
+    ['描述', d.description || '-'],
+    ['步骤', (d.steps||[]).length + ' 个分区'],
+    ['总大小', fmtSize(d.total_size)]
+  ];
+  var tbody = document.getElementById('pkgInfoTbody');
+  tbody.innerHTML = rows.map(function(r){
+    return '<tr><td>' + esc(r[0]) + '</td><td><strong>' + esc(String(r[1])) + '</strong></td></tr>';
+  }).join('');
+  var tags = (d.steps||[]).map(function(s){
+    return '<span class="tag tag-tcp" style="margin:2px">' + esc(s.partition) + '</span>';
+  }).join('');
+  document.getElementById('pkgStepTags').innerHTML = tags;
+  show('pkgInfo'); show('btnToFlash');
+}
+
+// ── Step 3: Flash ──────────────────────────────────────
+function updateFlashSummary() {
+  var dev = state.selectedDevice ? state.selectedDevice.id : '-';
+  var pkg = state.pkg ? (state.pkg.device + ' v' + state.pkg.version) : '-';
+  document.getElementById('flashSummary').textContent = '设备: ' + dev + '  |  包: ' + pkg;
+}
+
+function startFlash() {
+  if (!state.selectedDevice || !state.pkg) return;
+  hide('flashStartArea'); hide('flashDoneMsg'); hide('flashErrorMsg'); hide('btnReflash');
+  document.getElementById('logBox').textContent = '';
+
+  // Build progress bars
+  var steps = state.pkg.steps || [];
+  var html = steps.map(function(s){
+    return '<div class="progress-wrap" id="pw_' + s.partition + '">' +
+      '<div class="progress-label"><span>' + esc(s.partition) + '</span><span id="pl_' + s.partition + '">等待</span></div>' +
+      '<div class="progress-bg"><div class="progress-fill" id="pf_' + s.partition + '"></div></div>' +
+      '</div>';
+  }).join('');
+  document.getElementById('flashProgress').innerHTML = html;
+  show('flashProgress');
+  appendLog('开始刷写设备 ' + state.selectedDevice.id);
+
+  fetch('/api/flash', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({device_id: state.selectedDevice.id, pkg_path: state.pkgPath})
+  })
+    .then(function(r){ return r.json(); })
+    .then(function(d) {
+      if (d.error) { showFlashError(d.error); return; }
+      pollProgress(d.task_id);
+    })
+    .catch(function(e){ showFlashError(e.message); });
+}
+
+function pollProgress(taskId) {
+  state.pollTimer = setInterval(function() {
+    fetch('/api/flash/progress/' + taskId)
+      .then(function(r){ return r.json(); })
+      .then(function(d) {
+        if (d.log) document.getElementById('logBox').textContent = d.log;
+        scrollLog();
+        (d.steps || []).forEach(function(s) {
+          var pf = document.getElementById('pf_' + s.partition);
+          var pl = document.getElementById('pl_' + s.partition);
+          if (!pf) return;
+          var pct = s.status === 'done' ? 100 : (s.pct || 0);
+          pf.style.width = pct + '%';
+          pf.className = 'progress-fill' + (s.status === 'done' ? ' done' : s.status === 'error' ? ' error' : '');
+          pl.textContent = s.status === 'done' ? '✓ 完成' : s.status === 'error' ? '✗ 失败' : s.status === 'flashing' ? pct + '%' : '等待';
+        });
+        if (d.status === 'done') {
+          clearInterval(state.pollTimer);
+          show('flashDoneMsg'); show('btnReflash');
+          appendLog('刷写完成，设备重启中...');
+        } else if (d.status === 'error') {
+          clearInterval(state.pollTimer);
+          showFlashError(d.error || '未知错误');
+        }
+      })
+      .catch(function(){});
+  }, 500);
+}
+
+function showFlashError(msg) {
+  var el = document.getElementById('flashErrorMsg');
+  el.textContent = '❌ 刷写失败: ' + msg;
+  show('flashErrorMsg'); show('btnReflash');
+}
+
+function resetFlash() {
+  if (state.pollTimer) clearInterval(state.pollTimer);
+  hide('flashDoneMsg'); hide('flashErrorMsg'); hide('btnReflash');
+  hide('flashProgress');
+  document.getElementById('logBox').textContent = '';
+  show('flashStartArea');
+}
+
+function appendLog(msg) {
+  var box = document.getElementById('logBox');
+  box.textContent += (box.textContent ? '\n' : '') + msg;
+  scrollLog();
+}
+function scrollLog() {
+  var box = document.getElementById('logBox');
+  box.scrollTop = box.scrollHeight;
+}
+
+// ── Helpers ────────────────────────────────────────────
+function show(id){ var el = document.getElementById(id); if(el){ el.classList.remove('hidden'); el.style.display=''; } }
+function hide(id){ var el = document.getElementById(id); if(el) el.classList.add('hidden'); }
+function showError(id, msg){ var el = document.getElementById(id); if(el){ el.textContent = msg; show(id); } }
+function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function fmtSize(b) {
+  if (!b) return '-';
+  if (b < 1024) return b + ' B';
+  if (b < 1048576) return (b/1024).toFixed(1) + ' KB';
+  return (b/1048576).toFixed(1) + ' MB';
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# Distribution / packaging
+build/
+dist/
+*.egg-info/
+*.spec
+
+# Virtual environment
+venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project specific - ignore content but keep directories
+recovery_packages/*.bin
+recovery_packages/*.img
+recovery_packages/*.zip
+flashed_images/
+adb_tools/
+adb_bins/
+adbkey
+adbkey.pub
+*.log
+mock_fastboot.running
+
+# Keep directory structure
+!recovery_packages/.gitkeep
+!flashed_images/.gitkeep
