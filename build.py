@@ -18,6 +18,10 @@ def build_exe():
         "--hidden-import=flask_cors",
         "app.py",
     ]
+    if os.path.isdir("bins"):
+        cmd.append(f"--add-data=bins{sep}bins")
+    else:
+        print("提示: 未找到 bins/，USB 烧录将依赖系统 fastboot（可运行 download_fastboot.py 获取）")
     print("开始打包...")
     subprocess.run(cmd)
     print("\n✓ 打包完成！输出: dist/UBootRecovery")

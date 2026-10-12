@@ -1,0 +1,6 @@
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+# Errors and unused names only — style wars don't belong in CI.
+select = ["E4", "E7", "E9", "F"]

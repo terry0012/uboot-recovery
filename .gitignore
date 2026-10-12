@@ -36,6 +36,7 @@ adbkey
 adbkey.pub
 *.log
 mock_fastboot.running
+.device_cache.json
 
 # Keep directory structure
 !recovery_packages/.gitkeep

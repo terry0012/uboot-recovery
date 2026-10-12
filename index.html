@@ -72,13 +72,19 @@ tr.selected td{background:#e8f4ff}
   <div class="panel active" id="panel1">
     <div class="card">
       <h2>扫描设备</h2>
+      <div class="alert alert-info" style="font-size:13px;line-height:1.9">
+        <strong>恢复指引</strong><br>
+        1. 设备关机 → 按住组合键（如 <code>Vol- + Power</code>，以设备手册为准）开机进入 Fastboot 模式<br>
+        2. USB 设备插线即可；网线设备需配置静态 IP（如 <code>192.168.1.100</code>）后接入同一网络或直连网口<br>
+        3. 设备进入 Fastboot 后会自动出现在下方列表（约 3 秒刷新）——刷写前请核对<strong>序列号/MAC</strong>与机身标签一致
+      </div>
       <div class="flex-gap" style="margin-bottom:16px">
         <button class="btn btn-primary" id="btnScan" onclick="scanDevices()">🔍 扫描设备</button>
         <span id="scanCount" style="font-size:13px;color:#666"></span>
       </div>
       <div id="scanError" class="alert alert-danger hidden"></div>
       <table id="deviceTable" class="hidden">
-        <thead><tr><th>设备ID</th><th>类型</th><th>产品</th><th>序列号</th><th>操作</th></tr></thead>
+        <thead><tr><th>设备ID</th><th>类型</th><th>节点名</th><th>序列号</th><th>MAC</th><th>操作</th></tr></thead>
         <tbody id="deviceTbody"></tbody>
       </table>
       <div id="noDevice" style="color:#999;font-size:13px;padding:12px 0">暂无设备，点击扫描或手动添加</div>
@@ -137,6 +143,8 @@ tr.selected td{background:#e8f4ff}
       <div class="flex-gap mt">
         <button class="btn btn-secondary btn-sm" onclick="goStep(2)">← 返回</button>
         <button class="btn btn-primary btn-sm hidden" id="btnReflash" onclick="resetFlash()">重新刷写</button>
+        <button class="btn btn-secondary btn-sm hidden" id="btnRetryStep" onclick="retryFlash()">🔁 从失败步骤继续</button>
+        <a class="btn btn-secondary btn-sm hidden" id="btnReport" href="#">📄 下载报告</a>
       </div>
     </div>
   </div>
@@ -144,6 +152,29 @@ tr.selected td{background:#e8f4ff}
 </div>
 
 <script>
+// ── Auth token (optional, set by server AUTH_TOKEN) ────
+// Open as /?token=... ; the token is kept in localStorage and attached to
+// every API request as X-Auth-Token.
+var _origFetch = window.fetch.bind(window);
+window.fetch = function (url, opts) {
+  opts = opts || {};
+  var token = localStorage.getItem('authToken') || '';
+  if (token) {
+    opts.headers = Object.assign({}, opts.headers, {'X-Auth-Token': token});
+  }
+  return _origFetch(url, opts).then(function (r) {
+    if (r.status === 401 && !window._authWarned) {
+      window._authWarned = true;
+      alert('需要访问令牌：请使用 ?token=... 打开页面');
+    }
+    return r;
+  });
+};
+(function () {
+  var t = new URLSearchParams(location.search).get('token');
+  if (t) localStorage.setItem('authToken', t);
+})();
+
 // ── State ──────────────────────────────────────────────
 var state = {
   step: 1,
@@ -151,7 +182,8 @@ var state = {
   selectedDevice: null,
   pkg: null,
   pkgPath: '',
-  pollTimer: null
+  pollTimer: null,
+  newIds: {}
 };
 
 // ── Navigation ─────────────────────────────────────────
@@ -189,6 +221,26 @@ function scanDevices() {
     });
 }
 
+// ── Background scan: device hot-plug shows up without clicking ──
+function autoScan() {
+  if (state.step !== 1 || state.pollTimer) return;
+  fetch('/api/scan')
+    .then(function(r){ return r.json(); })
+    .then(function(d) {
+      var prevIds = {};
+      state.devices.forEach(function(x){ prevIds[x.id] = true; });
+      var prev = Object.keys(prevIds).join(',');
+      var now = (d.devices || []).map(function(x){ return x.id; }).join(',');
+      if (prev !== now) {
+        (d.devices || []).forEach(function(x){ if (!prevIds[x.id]) state.newIds[x.id] = true; });
+        state.devices = d.devices || [];
+        renderDeviceTable();
+      }
+    })
+    .catch(function(){});
+}
+setInterval(autoScan, 3000);
+
 function renderDeviceTable() {
   var tbody = document.getElementById('deviceTbody');
   tbody.innerHTML = '';
@@ -201,11 +253,18 @@ function renderDeviceTable() {
     if (state.selectedDevice && state.selectedDevice.id === d.id) tr.className = 'selected';
     tr.innerHTML =
       '<td>' + esc(d.id) + '</td>' +
-      '<td><span class="tag tag-' + d.type + '">' + d.type.toUpperCase() + '</span></td>' +
-      '<td>' + esc(d.product || '-') + '</td>' +
+      '<td><span class="tag tag-' + d.type + '">' + d.type.toUpperCase() + '</span>' +
+        (d.offline ? ' <span class="tag" style="color:#999">离线</span>' : '') + '</td>' +
+      '<td>' + esc(d.name || d.product || '-') + '</td>' +
       '<td>' + esc(d.serialno || d.serial || '-') + '</td>' +
+      '<td style="font-family:monospace">' + esc(d.mac || '-') + '</td>' +
       '<td><button class="btn btn-primary btn-sm" onclick="selectDevice(\'' + esc(d.id) + '\')">选择</button></td>';
     tbody.appendChild(tr);
+    if (state.newIds[d.id]) {
+      delete state.newIds[d.id];
+      tr.style.background = '#1e3a29';  // hot-plug highlight
+      setTimeout(function(){ tr.style.background = ''; }, 3000);
+    }
   });
   show('deviceTable');
   document.getElementById('scanCount').textContent = '找到 ' + state.devices.length + ' 个设备';
@@ -316,14 +375,30 @@ function setPkg(d) {
 
 // ── Step 3: Flash ──────────────────────────────────────
 function updateFlashSummary() {
-  var dev = state.selectedDevice ? state.selectedDevice.id : '-';
+  var d = state.selectedDevice;
+  var dev = d ? d.id : '-';
   var pkg = state.pkg ? (state.pkg.device + ' v' + state.pkg.version) : '-';
-  document.getElementById('flashSummary').textContent = '设备: ' + dev + '  |  包: ' + pkg;
+  var ident = '';
+  if (d) {
+    ident = '<div style="margin-top:8px;padding:8px;border:1px solid #444;border-radius:6px;font-family:monospace;font-size:13px">' +
+      '序列号: ' + esc(d.serialno || d.serial || '-') + ' &nbsp;·&nbsp; MAC: ' + esc(d.mac || '-') +
+      ' &nbsp;·&nbsp; 包机型: ' + esc(state.pkg ? state.pkg.device : '-') + '</div>' +
+      '<label style="display:block;margin-top:8px;font-size:13px;cursor:pointer">' +
+      '<input type="checkbox" id="confirmIdentity"> 已对照机身标签确认序列号/MAC 与目标设备一致</label>';
+  }
+  document.getElementById('flashSummary').innerHTML =
+    '设备: ' + esc(dev) + '  |  包: ' + esc(pkg) + ident;
 }
 
-function startFlash() {
+function startFlash(force) {
   if (!state.selectedDevice || !state.pkg) return;
+  var confirmBox = document.getElementById('confirmIdentity');
+  if (force !== true && confirmBox && !confirmBox.checked) {
+    alert('请先对照机身标签确认序列号/MAC 与目标设备一致');
+    return;
+  }
   hide('flashStartArea'); hide('flashDoneMsg'); hide('flashErrorMsg'); hide('btnReflash');
+  hide('btnRetryStep'); hide('btnReport');
   document.getElementById('logBox').textContent = '';
 
   // Build progress bars
@@ -341,11 +416,45 @@ function startFlash() {
   fetch('/api/flash', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({device_id: state.selectedDevice.id, pkg_path: state.pkgPath})
+    body: JSON.stringify({device_id: state.selectedDevice.id, pkg_path: state.pkgPath,
+                          force: force === true})
   })
     .then(function(r){ return r.json(); })
     .then(function(d) {
+      if (d.mismatch) {
+        if (confirm('⚠ 机型不匹配：恢复包=' + d.mismatch.expected + '，设备=' + d.mismatch.actual +
+                    '\n确认仍要烧录吗？')) {
+          startFlash(true);
+        } else {
+          showFlashError(d.error);
+        }
+        return;
+      }
       if (d.error) { showFlashError(d.error); return; }
+      pollProgress(d.task_id);
+    })
+    .catch(function(e){ showFlashError(e.message); });
+}
+
+function showReportBtn(taskId, withRetry) {
+  document.getElementById('btnReport').href = '/api/flash/report/' + taskId;
+  show('btnReport');
+  if (withRetry) {
+    window._retryTaskId = taskId;
+    show('btnRetryStep');
+  } else {
+    hide('btnRetryStep');
+  }
+}
+
+function retryFlash() {
+  if (!window._retryTaskId) return;
+  fetch('/api/flash/retry/' + window._retryTaskId, {method: 'POST'})
+    .then(function(r){ return r.json(); })
+    .then(function(d) {
+      if (d.error) { showFlashError(d.error); return; }
+      hide('flashErrorMsg'); hide('flashDoneMsg'); hide('btnRetryStep'); hide('btnReport');
+      appendLog('从失败步骤继续: ' + d.task_id);
       pollProgress(d.task_id);
     })
     .catch(function(e){ showFlashError(e.message); });
@@ -370,10 +479,18 @@ function pollProgress(taskId) {
         if (d.status === 'done') {
           clearInterval(state.pollTimer);
           show('flashDoneMsg'); show('btnReflash');
+          showReportBtn(taskId, false);
           appendLog('刷写完成，设备重启中...');
         } else if (d.status === 'error') {
           clearInterval(state.pollTimer);
           showFlashError(d.error || '未知错误');
+          showReportBtn(taskId, true);
+        } else if (d.status === 'cancelled') {
+          clearInterval(state.pollTimer);
+          var ce = document.getElementById('flashErrorMsg');
+          ce.textContent = '⏹ 任务已取消';
+          show('flashErrorMsg'); show('btnReflash');
+          showReportBtn(taskId, false);
         }
       })
       .catch(function(){});
@@ -389,6 +506,7 @@ function showFlashError(msg) {
 function resetFlash() {
   if (state.pollTimer) clearInterval(state.pollTimer);
   hide('flashDoneMsg'); hide('flashErrorMsg'); hide('btnReflash');
+  hide('btnRetryStep'); hide('btnReport');
   hide('flashProgress');
   document.getElementById('logBox').textContent = '';
   show('flashStartArea');
